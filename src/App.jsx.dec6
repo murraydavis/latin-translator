@@ -1,0 +1,603 @@
+import React, { useEffect, useMemo, useState } from "react";
+
+const STORAGE_KEY = "latinized_to_attic_entries_v1";
+
+const INITIAL_ENTRIES = [
+  {
+    id: "sample-1",
+    title: "Mē̂nis & Gnôthi Seautón",
+    latinInput: "Mē̂nin aeide, theá, Pēlēïádeō Achilē̂os. Gnôthi seautón kai mḕden ágan.",
+    atticGreek: "Μῆνιν ἄειδε, θεά, Πηληϊάδεω Ἀχιλῆος. Γνῶθι σεαυτὸν καὶ μηδὲν ἄγαν.",
+    englishTranslation: "Sing, goddess, the wrath of Peleus’ son Achilles. Know thyself and nothing in excess.",
+    updatedAt: "2026-12-06T08:00:00.000Z"
+  }
+];
+
+const PRESETS = [
+  {
+    label: "Mē̂nis + Delphic",
+    title: "Mē̂nis & Gnôthi Seautón",
+    latinInput: "Mē̂nin aeide, theá, Pēlēïádeō Achilē̂os. Gnôthi seautón kai mḕden ágan.",
+    englishTranslation: "Sing, goddess, the wrath of Peleus’ son Achilles. Know thyself and nothing in excess."
+  },
+  {
+    label: "Plato — Unexamined Life",
+    title: "Ho anexétastos bíos",
+    latinInput: "Ho dè anexétastos bíos ou biōtòs anthrṓpōi.",
+    englishTranslation: "The unexamined life is not worth living for a human being."
+  },
+  {
+    label: "Attic Sea & Courage",
+    title: "Thálatta & Thárrhos",
+    latinInput: "Hḕ thálatta kalḗ, kaì thárrhos énesti toîs agathoîs.",
+    englishTranslation: "The sea is fair, and courage is present in the noble."
+  }
+];
+
+const VOWELS = new Set(["a", "e", "i", "o", "u", "y", "ā", "ē", "ī", "ō", "ū"]);
+const DIPHTHONGS = new Set(["ai", "ei", "oi", "ui", "au", "eu", "ou", "hu"]);
+
+function stripMarks(ch) {
+  return ch.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+
+function transliterateToAttic(rawInput, opts = {}) {
+  const { atticAssimilation = true, lunateSigma = false, greekPunctuation = true } = opts;
+  if (!rawInput || !rawInput.trim()) return "";
+  let text = rawInput.normalize("NFC");
+  text = text.replace(/([aeiouAEIOU])_/g, (_, v) => {
+    const m = { a: "ā", e: "ē", i: "ī", o: "ō", u: "ū", A: "Ā", E: "Ē", I: "Ī", O: "Ō", U: "Ū" };
+    return m[v] || v;
+  });
+  if (atticAssimilation) {
+    text = text.replace(/([Tt][Hh]alass|[Pp]ratt|[Tt][Aa]tt|[Mm][Ee]litt)ss/g, "$1tt");
+    text = text.replace(/thalass/gi, (m) => (m[0] === "T" ? "Thalatt" : "thalatt"));
+    text = text.replace(/thars/gi, (m) => (m[0] === "T" ? "Tharr" : "tharr"));
+    text = text.replace(/arren/gi, (m) => (m[0] === "A" ? "Arrhen" : "arrhen"));
+  }
+  const tokens = text.match(/[^\s\p{P}\p{S}]+|[\p{P}\p{S}]+|\s+/gu) || [];
+  return tokens.map((tok) => {
+    if (/^\s+$/.test(tok)) return tok;
+    if (/^[\p{P}\p{S}]+$/u.test(tok)) {
+      if (!greekPunctuation) return tok;
+      if (tok === ";") return ";";
+      if (tok === ":") return "·";
+      return tok;
+    }
+    return convertWord(tok, lunateSigma);
+  }).join("");
+}
+
+function convertWord(word, lunateSigma) {
+  const chars = Array.from(word);
+  let i = 0, rough = false, out = "";
+  if (chars[0] === "h" || chars[0] === "H") { rough = true; i = 1; }
+  if ((chars[i] === "r" || chars[i] === "R") && (chars[i + 1] === "h" || chars[i + 1] === "H")) {
+    out += chars[i] === "R" ? "Ῥ" : "ῥ";
+    i += 2; rough = false;
+  }
+  let wordStart = true;
+  while (i < chars.length) {
+    const ch = chars[i], next = chars[i + 1] || "";
+    const nfd = ch.normalize("NFD"), base = stripMarks(ch).toLowerCase(), upper = ch !== ch.toLowerCase();
+    const hasMacron = nfd.includes("\u0304"), hasCirc = nfd.includes("\u0342");
+    const hasAcute = nfd.includes("\u0301"), hasGrave = nfd.includes("\u0300"), hasDia = nfd.includes("\u0308");
+
+    if (base === "p" && stripMarks(next).toLowerCase() === "h") { out += upper ? "Φ" : "φ"; i += 2; wordStart = false; continue; }
+    if (base === "t" && stripMarks(next).toLowerCase() === "h") { out += upper ? "Θ" : "θ"; i += 2; wordStart = false; continue; }
+    if (base === "c" && stripMarks(next).toLowerCase() === "h") { out += upper ? "Χ" : "χ"; i += 2; wordStart = false; continue; }
+    if (base === "p" && stripMarks(next).toLowerCase() === "s") { out += upper ? "Ψ" : "ψ"; i += 2; wordStart = false; continue; }
+    if ((base === "g" || base === "n") && ["g", "k", "c", "x"].includes(stripMarks(next).toLowerCase())) {
+      out += upper ? "Γ" : "γ"; i += 1; wordStart = false; continue;
+    }
+    if (VOWELS.has(base)) {
+      const nextBase = stripMarks(next).toLowerCase(), pair = base + nextBase;
+      const isDip = DIPHTHONGS.has(pair) && !hasDia && !next.normalize("NFD").includes("\u0308");
+      const accent = hasCirc ? "circ" : hasAcute ? "acute" : hasGrave ? "grave" : null;
+      const breath = wordStart ? (rough ? "rough" : "smooth") : null;
+      if (isDip) {
+        out += vowelChar(base, upper, false, false, null, null);
+        const nNfd = next.normalize("NFD");
+        const acc2 = nNfd.includes("\u0342") ? "circ" : nNfd.includes("\u0301") ? "acute" : nNfd.includes("\u0300") ? "grave" : accent;
+        out += vowelChar(nextBase, false, false, false, acc2, breath === "rough" ? "rough" : null);
+        i += 2; wordStart = false; rough = false; continue;
+      }
+      out += vowelChar(base, upper, hasMacron, hasDia, accent, breath);
+      i += 1; wordStart = false; rough = false; continue;
+    }
+    const cons = { b: "β", g: "γ", d: "δ", z: "ζ", k: "κ", c: "κ", l: "λ", m: "μ", n: "ν", x: "ξ", p: "π", r: "ρ", t: "τ", f: "φ", q: "θ" };
+    if (base === "s") {
+      const isFinal = i === chars.length - 1;
+      out += lunateSigma ? (upper ? "Ϲ" : "ϲ") : (upper ? "Σ" : isFinal ? "ς" : "σ");
+      i += 1; wordStart = false; continue;
+    }
+    if (cons[base]) { out += upper ? cons[base].toUpperCase() : cons[base]; i += 1; wordStart = false; continue; }
+    out += ch; i += 1; wordStart = false;
+  }
+  return out;
+}
+
+function vowelChar(base, upper, macron, dia, accent, breath) {
+  let t = base;
+  if (base === "e" && macron) t = "ē";
+  if (base === "o" && macron) t = "ō";
+  const map = { a: upper ? "Α" : "α", ā: upper ? "Α" : "α", e: upper ? "Ε" : "ε", ē: upper ? "Η" : "η", i: upper ? "Ι" : "ι", ī: upper ? "Ι" : "ι", o: upper ? "Ο" : "ο", ō: upper ? "Ω" : "ω", u: upper ? "Υ" : "υ", ū: upper ? "Υ" : "υ" };
+  let s = map[t] || base;
+  if (dia) s += "\u0308";
+  if (breath === "rough") s += "\u0314";
+  else if (breath === "smooth") s += "\u0313";
+  if (accent === "circ") s += "\u0342";
+  else if (accent === "acute") s += "\u0301";
+  else if (accent === "grave") s += "\u0300";
+  return s.normalize("NFC");
+}
+
+function buildPhonetics(greek) {
+  if (!greek || !greek.trim()) return { ipa: "", english: "" };
+
+  const rawWords = greek.trim().split(/\s+/);
+
+  const ipaWords = rawWords.map((word) => {
+    const matchPunct = word.match(/^([^\p{P}\p{S}]+)([\p{P}\p{S}]+)$/u);
+    const core = matchPunct ? matchPunct[1] : word;
+    const punct = matchPunct ? matchPunct[2] : "";
+    const nfd = core.normalize("NFD");
+    const chars = [];
+
+    for (let i = 0; i < nfd.length; i++) {
+      const ch = nfd[i];
+      if (/[\u0300-\u036f]/.test(ch)) continue;
+      const lower = ch.toLowerCase();
+      const nextLower = (nfd[i + 1] || "").toLowerCase();
+      const afterNextLower = (nfd[i + 2] || "").toLowerCase();
+
+      if (lower === "\u03b3" && ["\u03b3", "\u03ba", "\u03c7", "\u03be"].includes(nextLower)) {
+        const pairMap = {
+          "\u03b3": "\u014b\u0261",
+          "\u03ba": "\u014bk",
+          "\u03c7": "\u014bk\u02b0",
+          "\u03be": "\u014bks",
+        };
+        chars.push(pairMap[nextLower]);
+        i += 1;
+        continue;
+      }
+
+      if (lower === "\u03b1" && nextLower === "\u03b9" && afterNextLower !== "\u0308") {
+        chars.push("ai");
+        i += 1;
+        continue;
+      }
+      if (lower === "\u03b5" && nextLower === "\u03b9" && afterNextLower !== "\u0308") {
+        chars.push("e\u02d0");
+        i += 1;
+        continue;
+      }
+      if (lower === "\u03bf" && nextLower === "\u03b9" && afterNextLower !== "\u0308") {
+        chars.push("oi");
+        i += 1;
+        continue;
+      }
+      if (lower === "\u03bf" && nextLower === "\u03c5" && afterNextLower !== "\u0308") {
+        chars.push("o\u02d0");
+        i += 1;
+        continue;
+      }
+      if (lower === "\u03b1" && nextLower === "\u03c5" && afterNextLower !== "\u0308") {
+        chars.push("au");
+        i += 1;
+        continue;
+      }
+      if (lower === "\u03b5" && nextLower === "\u03c5" && afterNextLower !== "\u0308") {
+        chars.push("eu");
+        i += 1;
+        continue;
+      }
+      if (lower === "\u03b7" && nextLower === "\u03c5" && afterNextLower !== "\u0308") {
+        chars.push("\u025b\u02d0u");
+        i += 1;
+        continue;
+      }
+
+      const singleMap = {
+        "\u03b1": "a\u02d0",
+        "\u03b5": "e",
+        "\u03b7": "\u025b\u02d0",
+        "\u03b9": "i\u02d0",
+        "\u03bf": "o",
+        "\u03c5": "y\u02d0",
+        "\u03c9": "\u0254\u02d0",
+        "\u03b2": "b",
+        "\u03b3": "\u0261",
+        "\u03b4": "d",
+        "\u03b6": "zd",
+        "\u03b8": "t\u02b0",
+        "\u03ba": "k",
+        "\u03bb": "l",
+        "\u03bc": "m",
+        "\u03bd": "n",
+        "\u03be": "ks",
+        "\u03c0": "p",
+        "\u03c1": "r",
+        "\u03c3": "s",
+        "\u03c2": "s",
+        "\u03f2": "s",
+        "\u03c4": "t",
+        "\u03c6": "p\u02b0",
+        "\u03c7": "k\u02b0",
+        "\u03c8": "ps",
+      };
+      chars.push(singleMap[lower] || ch);
+    }
+
+    return chars.join("") + punct;
+  });
+
+  const vowelSet = new Set(["\u03b1", "\u03b5", "\u03b7", "\u03b9", "\u03bf", "\u03c5", "\u03c9"]);
+  const dipSet = new Set(["\u03b1\u03b9", "\u03b5\u03b9", "\u03bf\u03b9", "\u03bf\u03c5", "\u03b1\u03c5", "\u03b5\u03c5", "\u03b7\u03c5"]);
+
+  const consEng = {
+    "\u03b2": "b",
+    "\u03b3": "g",
+    "\u03b4": "d",
+    "\u03b6": "zd",
+    "\u03b8": "th",
+    "\u03ba": "k",
+    "\u03bb": "l",
+    "\u03bc": "m",
+    "\u03bd": "n",
+    "\u03be": "ks",
+    "\u03c0": "p",
+    "\u03c1": "r",
+    "\u03c3": "s",
+    "\u03c2": "s",
+    "\u03f2": "s",
+    "\u03c4": "t",
+    "\u03c6": "ph",
+    "\u03c7": "kh",
+    "\u03c8": "ps",
+  };
+
+  const vowelEng = {
+    "\u03b1": "a",
+    "\u03b5": "eh",
+    "\u03b7": "ay",
+    "\u03b9": "ee",
+    "\u03bf": "o",
+    "\u03c5": "u",
+    "\u03c9": "aw",
+    "\u03b1\u03b9": "eye",
+    "\u03b5\u03b9": "ay",
+    "\u03bf\u03b9": "oy",
+    "\u03bf\u03c5": "oo",
+    "\u03b1\u03c5": "ow",
+    "\u03b5\u03c5": "eh-oo",
+    "\u03b7\u03c5": "ay-oo",
+  };
+
+  const englishWords = rawWords.map((word) => {
+    const matchPunct = word.match(/^([^\p{P}\p{S}]+)([\p{P}\p{S}]+)$/u);
+    const core = matchPunct ? matchPunct[1] : word;
+    const punct = matchPunct ? matchPunct[2] : "";
+    const nfd = core.normalize("NFD");
+
+    const units = [];
+    let stressedIndex = -1;
+
+    for (let i = 0; i < nfd.length; i++) {
+      const ch = nfd[i];
+      if (/[\u0300-\u036f]/.test(ch)) continue;
+      const lower = ch.toLowerCase();
+
+      let marks = "";
+      let j = i + 1;
+      while (j < nfd.length && /[\u0300-\u036f]/.test(nfd[j])) {
+        marks += nfd[j];
+        j += 1;
+      }
+
+      const nextCh = (nfd[j] || "").toLowerCase();
+      let nextMarks = "";
+      let k = j + 1;
+      while (k < nfd.length && /[\u0300-\u036f]/.test(nfd[k])) {
+        nextMarks += nfd[k];
+        k += 1;
+      }
+
+      if (lower === "\u03b3" && ["\u03b3", "\u03ba", "\u03c7", "\u03be"].includes(nextCh)) {
+        const nasalMap = { "\u03b3": "ngg", "\u03ba": "nk", "\u03c7": "nkh", "\u03be": "nks" };
+        units.push({ type: "c", text: nasalMap[nextCh] });
+        i = j;
+        continue;
+      }
+
+      if (vowelSet.has(lower)) {
+        const pair = lower + nextCh;
+        if (dipSet.has(pair) && !marks.includes("\u0308") && !nextMarks.includes("\u0308")) {
+          const hasAcc = /[\u0301\u0342]/.test(marks + nextMarks);
+          const idx = units.length;
+          units.push({ type: "v", text: vowelEng[pair] || pair });
+          if (hasAcc && stressedIndex === -1) stressedIndex = idx;
+          i = j;
+          continue;
+        }
+        const hasAcc = /[\u0301\u0342]/.test(marks);
+        const idx = units.length;
+        units.push({ type: "v", text: vowelEng[lower] || lower });
+        if (hasAcc && stressedIndex === -1) stressedIndex = idx;
+        continue;
+      }
+
+      if (consEng[lower]) {
+        units.push({ type: "c", text: consEng[lower] });
+      }
+    }
+
+    if (stressedIndex === -1) {
+      stressedIndex = units.findIndex((u) => u.type === "v");
+      if (stressedIndex === -1) stressedIndex = 0;
+    }
+
+    const syllables = [];
+    let current = "";
+    for (let idx = 0; idx < units.length; idx++) {
+      const u = units[idx];
+      if (u.type === "c") {
+        current += u.text;
+      } else {
+        current += u.text;
+        let lookaheadCons = "";
+        let m = idx + 1;
+        while (m < units.length && units[m].type === "c") {
+          lookaheadCons += units[m].text;
+          m += 1;
+        }
+        const hasNextVowel = m < units.length && units[m].type === "v";
+        if (hasNextVowel) {
+          if (lookaheadCons.length > 1) {
+            current += lookaheadCons.slice(0, -1);
+            syllables.push({ text: current, stressed: idx === stressedIndex });
+            current = lookaheadCons.slice(-1);
+          } else {
+            syllables.push({ text: current, stressed: idx === stressedIndex });
+            current = "";
+          }
+        } else {
+          current += lookaheadCons;
+          syllables.push({ text: current, stressed: idx === stressedIndex });
+          current = "";
+          idx = m - 1;
+        }
+      }
+    }
+    if (current) {
+      syllables.push({ text: current, stressed: false });
+    }
+
+    const formatted = syllables
+      .map((s) => (s.stressed ? s.text.toUpperCase() : s.text.toLowerCase()))
+      .join("-");
+
+    return (formatted || core) + punct;
+  });
+
+  return {
+    ipa: ipaWords.join("  "),
+    english: englishWords.join(" | "),
+  };
+}
+
+
+
+export default function App() {
+  const [entries, setEntries] = useState(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const list = JSON.parse(raw);
+        if (Array.isArray(list) && list.length > 0) return list;
+      }
+    } catch {}
+    return INITIAL_ENTRIES;
+  });
+
+  const [activeId, setActiveId] = useState(INITIAL_ENTRIES[0].id);
+  const [title, setTitle] = useState(INITIAL_ENTRIES[0].title);
+  const [latinInput, setLatinInput] = useState(INITIAL_ENTRIES[0].latinInput);
+  const [englishTranslation, setEnglishTranslation] = useState(INITIAL_ENTRIES[0].englishTranslation);
+  const [undoSnapshot, setUndoSnapshot] = useState(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [showPhonetics, setShowPhonetics] = useState(true);
+  const [darkMode, setDarkMode] = useState(false);
+  const [atticAssimilation, setAtticAssimilation] = useState(true);
+  const [lunateSigma, setLunateSigma] = useState(false);
+  const [greekPunctuation, setGreekPunctuation] = useState(true);
+  const [copiedKey, setCopiedKey] = useState("");
+  const [statusMsg, setStatusMsg] = useState("");
+
+  useEffect(() => {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(entries)); } catch {}
+  }, [entries]);
+
+  const atticGreek = useMemo(
+    () => transliterateToAttic(latinInput, { atticAssimilation, lunateSigma, greekPunctuation }),
+    [latinInput, atticAssimilation, lunateSigma, greekPunctuation]
+  );
+  const phonetics = useMemo(() => buildPhonetics(atticGreek), [atticGreek]);
+
+  function toast(m) {
+    setStatusMsg(m);
+    setTimeout(() => setStatusMsg((cur) => (cur === m ? "" : cur)), 2500);
+  }
+
+  function handleNew() {
+    if (latinInput.trim() || title.trim() || englishTranslation.trim()) {
+      setUndoSnapshot({ title, latinInput, englishTranslation, activeId });
+    }
+    setActiveId(null); setTitle(""); setLatinInput(""); setEnglishTranslation("");
+    toast("New entry ready");
+  }
+
+  function handleUndo() {
+    if (!undoSnapshot) return;
+    setTitle(undoSnapshot.title); setLatinInput(undoSnapshot.latinInput);
+    setEnglishTranslation(undoSnapshot.englishTranslation); setActiveId(undoSnapshot.activeId);
+    setUndoSnapshot(null); toast("Restored previous draft");
+  }
+
+  function handleSave() {
+    const cleanLatin = latinInput.trim();
+    if (!cleanLatin) { toast("Enter Latinized Greek first"); return; }
+    const cleanTitle = title.trim() || atticGreek.split(/\s+/).slice(0, 4).join(" ") || "Untitled Entry";
+    const cleanEng = englishTranslation.trim() || "(English translation)";
+    const now = new Date().toISOString();
+    if (activeId && entries.some((e) => e.id === activeId)) {
+      setEntries((prev) => prev.map((e) => (e.id === activeId ? { ...e, title: cleanTitle, latinInput: cleanLatin, atticGreek, englishTranslation: cleanEng, updatedAt: now } : e)));
+      toast("Updated entry");
+    } else {
+      const id = "entry-" + Date.now();
+      setEntries((prev) => [{ id, title: cleanTitle, latinInput: cleanLatin, atticGreek, englishTranslation: cleanEng, updatedAt: now }, ...prev]);
+      setActiveId(id); toast("Saved to library");
+    }
+    setTitle(cleanTitle); setEnglishTranslation(cleanEng);
+  }
+
+  function handleLoad(entry) {
+    setActiveId(entry.id); setTitle(entry.title); setLatinInput(entry.latinInput);
+    setEnglishTranslation(entry.englishTranslation || ""); setDrawerOpen(false); toast("Loaded entry");
+  }
+
+  function handleDelete(id, e) {
+    e.stopPropagation();
+    setEntries((prev) => prev.filter((item) => item.id !== id));
+    if (activeId === id) setActiveId(null);
+    toast("Deleted entry");
+  }
+
+  async function handleCopy(val, key) {
+    if (!val) return;
+    try { await navigator.clipboard.writeText(val); setCopiedKey(key); setTimeout(() => setCopiedKey(""), 1500); }
+    catch { toast("Clipboard unavailable"); }
+  }
+
+  const pal = darkMode
+    ? { bg: "#0c0f14", card: "#161b24", sub: "#1f2633", line: "#2b3547", fg: "#f3f5f8", mut: "#9ba5b8", acc: "#5e9eff", accFg: "#071324" }
+    : { bg: "#f5f5f7", card: "#ffffff", sub: "#f0f2f6", line: "#e2e5ec", fg: "#1d1d1f", mut: "#6e6e73", acc: "#0071e3", accFg: "#ffffff" };
+
+  return (
+    <div style={{ minHeight: "100vh", backgroundColor: pal.bg, color: pal.fg, fontFamily: "-apple-system, BlinkMacSystemFont, sans-serif", padding: "20px 16px 48px" }}>
+      <div style={{ maxWidth: 1020, margin: "0 auto" }}>
+        <header style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 12, marginBottom: 16 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <img src="Latinized_to_Attic.gif" alt="Latinized to Attic" style={{ width: 46, height: 46, borderRadius: 12, objectFit: "cover", border: "1px solid " + pal.line }} />
+            <div>
+              <h1 style={{ margin: 0, fontSize: 22, fontWeight: 700 }}>Latinized to Attic</h1>
+              <div style={{ fontSize: 13, color: pal.mut }}>Polytonic Attic Greek transliteration, English translation &amp; pronunciation</div>
+            </div>
+          </div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+            <button type="button" onClick={handleNew} style={{ padding: "8px 14px", borderRadius: 10, border: "1px solid " + pal.line, backgroundColor: pal.card, color: pal.fg, fontWeight: 600, fontSize: 13, cursor: "pointer" }}>+ New</button>
+            <button type="button" onClick={handleSave} style={{ padding: "8px 14px", borderRadius: 10, border: "none", backgroundColor: pal.acc, color: pal.accFg, fontWeight: 600, fontSize: 13, cursor: "pointer" }}>{activeId ? "Update" : "Save"}</button>
+            <button type="button" onClick={() => setDrawerOpen(true)} style={{ padding: "8px 14px", borderRadius: 10, border: "1px solid " + pal.line, backgroundColor: pal.card, color: pal.fg, fontWeight: 600, fontSize: 13, cursor: "pointer" }}>Saved ({entries.length})</button>
+            <button type="button" onClick={() => setDarkMode((d) => !d)} style={{ padding: "8px 12px", borderRadius: 10, border: "1px solid " + pal.line, backgroundColor: pal.card, color: pal.fg, fontSize: 13, cursor: "pointer" }}>{darkMode ? "Light" : "Dark"}</button>
+          </div>
+        </header>
+
+        {undoSnapshot && (
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 14px", borderRadius: 12, backgroundColor: pal.sub, border: "1px solid " + pal.line, marginBottom: 12, fontSize: 13 }}>
+            <span>Previous draft cleared.</span>
+            <button type="button" onClick={handleUndo} style={{ padding: "5px 10px", borderRadius: 8, border: "1px solid " + pal.line, backgroundColor: pal.card, color: pal.acc, fontWeight: 600, cursor: "pointer" }}>Undo</button>
+          </div>
+        )}
+
+        {statusMsg && (
+          <div style={{ padding: "8px 14px", borderRadius: 10, backgroundColor: pal.sub, border: "1px solid " + pal.line, marginBottom: 12, fontSize: 13, color: pal.acc, fontWeight: 500 }}>{statusMsg}</div>
+        )}
+
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 12, marginBottom: 14 }}>
+          <div style={{ backgroundColor: pal.card, border: "1px solid " + pal.line, borderRadius: 14, padding: "10px 14px" }}>
+            <label htmlFor="entry-title" style={{ display: "block", fontSize: 11, fontWeight: 600, color: pal.mut, marginBottom: 4 }}>TITLE (OPTIONAL)</label>
+            <input id="entry-title" type="text" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Passage title..." style={{ width: "100%", border: "none", outline: "none", backgroundColor: "transparent", color: pal.fg, fontSize: 15 }} />
+          </div>
+          <div style={{ backgroundColor: pal.card, border: "1px solid " + pal.line, borderRadius: 14, padding: "10px 14px" }}>
+            <span style={{ display: "block", fontSize: 11, fontWeight: 600, color: pal.mut, marginBottom: 6 }}>PRESETS</span>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+              {PRESETS.map((p) => (
+                <button key={p.label} type="button" onClick={() => { setActiveId(null); setTitle(p.title); setLatinInput(p.latinInput); setEnglishTranslation(p.englishTranslation); toast("Loaded preset"); }} style={{ padding: "4px 9px", borderRadius: 8, border: "1px solid " + pal.line, backgroundColor: pal.sub, color: pal.fg, fontSize: 12, cursor: "pointer" }}>{p.label}</button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 14, marginBottom: 14 }}>
+          <section style={{ backgroundColor: pal.card, border: "1px solid " + pal.line, borderRadius: 16, padding: 16 }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: pal.mut, marginBottom: 8 }}>LATINIZED INPUT</div>
+            <textarea value={latinInput} onChange={(e) => setLatinInput(e.target.value)} rows={6} placeholder="Type Latinized Greek (use e_ / o_ for long vowels)..." style={{ width: "100%", resize: "vertical", border: "none", outline: "none", backgroundColor: "transparent", color: pal.fg, fontSize: 16, lineHeight: 1.6, fontFamily: "inherit" }} />
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 12, marginTop: 10, paddingTop: 10, borderTop: "1px solid " + pal.line, fontSize: 12, color: pal.mut }}>
+              <label style={{ display: "flex", alignItems: "center", gap: 5, cursor: "pointer" }}><input type="checkbox" checked={atticAssimilation} onChange={(e) => setAtticAssimilation(e.target.checked)} /> Attic -ττ- / -ρρ-</label>
+              <label style={{ display: "flex", alignItems: "center", gap: 5, cursor: "pointer" }}><input type="checkbox" checked={greekPunctuation} onChange={(e) => setGreekPunctuation(e.target.checked)} /> Greek ; (;) &amp; : (·)</label>
+              <label style={{ display: "flex", alignItems: "center", gap: 5, cursor: "pointer" }}><input type="checkbox" checked={lunateSigma} onChange={(e) => setLunateSigma(e.target.checked)} /> Lunate sigma (ϲ)</label>
+            </div>
+          </section>
+
+          <section style={{ backgroundColor: pal.card, border: "1px solid " + pal.line, borderRadius: 16, padding: 16, display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
+            <div>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                <span style={{ fontSize: 12, fontWeight: 700, color: pal.mut }}>ATTIC GREEK OUTPUT</span>
+                <button type="button" onClick={() => handleCopy(atticGreek, "greek")} style={{ padding: "4px 10px", borderRadius: 8, border: "1px solid " + pal.line, backgroundColor: pal.sub, color: pal.fg, fontSize: 12, fontWeight: 600, cursor: "pointer" }}>{copiedKey === "greek" ? "Copied!" : "Copy Greek"}</button>
+              </div>
+              <div style={{ minHeight: 135, fontSize: 22, lineHeight: 1.75, fontFamily: "Palatino, Georgia, serif", whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+                {atticGreek || <span style={{ color: pal.mut, fontSize: 15, fontFamily: "inherit" }}>Polytonic Attic Greek appears here...</span>}
+              </div>
+            </div>
+            <div style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid " + pal.line, fontSize: 12, color: pal.mut }}>{atticGreek.trim() ? `${atticGreek.trim().split(/\s+/).length} words` : "0 words"}</div>
+          </section>
+        </div>
+
+        <section style={{ backgroundColor: pal.card, border: "1px solid " + pal.line, borderRadius: 16, padding: 16, marginBottom: 14 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+            <span style={{ fontSize: 12, fontWeight: 700, color: pal.mut }}>ENGLISH TRANSLATION</span>
+            <button type="button" onClick={() => handleCopy(englishTranslation, "eng")} style={{ padding: "4px 10px", borderRadius: 8, border: "1px solid " + pal.line, backgroundColor: pal.sub, color: pal.fg, fontSize: 12, fontWeight: 600, cursor: "pointer" }}>{copiedKey === "eng" ? "Copied!" : "Copy English"}</button>
+          </div>
+          <textarea value={englishTranslation} onChange={(e) => setEnglishTranslation(e.target.value)} rows={2} placeholder="Enter English translation..." style={{ width: "100%", resize: "vertical", border: "none", outline: "none", backgroundColor: "transparent", color: pal.fg, fontSize: 15, lineHeight: 1.5, fontFamily: "inherit" }} />
+        </section>
+
+        <section style={{ backgroundColor: pal.card, border: "1px solid " + pal.line, borderRadius: 16, padding: 16 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <span style={{ fontSize: 12, fontWeight: 700, color: pal.mut }}>CLASSICAL ATTIC PRONUNCIATION (ENGLISH PHONETIC + IPA)</span>
+            <button type="button" onClick={() => setShowPhonetics((s) => !s)} style={{ padding: "4px 10px", borderRadius: 8, border: "1px solid " + pal.line, backgroundColor: pal.sub, color: pal.fg, fontSize: 12, fontWeight: 600, cursor: "pointer" }}>{showPhonetics ? "Hide" : "Show"}</button>
+          </div>
+          {showPhonetics && (
+            <div style={{ marginTop: 12, display: "grid", gap: 10, fontSize: 13 }}>
+              <div style={{ padding: 12, borderRadius: 12, backgroundColor: pal.sub }}><strong>English Phonetic:</strong> {phonetics.english || "—"}</div>
+              <div style={{ padding: 12, borderRadius: 12, backgroundColor: pal.sub, fontFamily: "monospace" }}><strong>IPA:</strong> {phonetics.ipa || "—"}</div>
+            </div>
+          )}
+        </section>
+
+        {drawerOpen && (
+          <div onClick={() => setDrawerOpen(false)} style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0,0,0,0.45)", display: "flex", justifyContent: "flex-end", zIndex: 50 }}>
+            <div onClick={(e) => e.stopPropagation()} style={{ width: "100%", maxWidth: 420, height: "100%", backgroundColor: pal.card, color: pal.fg, padding: 20, overflowY: "auto", borderLeft: "1px solid " + pal.line }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+                <h2 style={{ margin: 0, fontSize: 18 }}>Saved Entries ({entries.length})</h2>
+                <button type="button" onClick={() => setDrawerOpen(false)} style={{ padding: "6px 12px", borderRadius: 8, border: "1px solid " + pal.line, backgroundColor: pal.sub, color: pal.fg, cursor: "pointer" }}>Close</button>
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                {entries.map((entry) => (
+                  <div key={entry.id} onClick={() => handleLoad(entry)} style={{ padding: 14, borderRadius: 12, border: "1px solid " + (entry.id === activeId ? pal.acc : pal.line), backgroundColor: pal.sub, cursor: "pointer" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                      <strong style={{ fontSize: 14 }}>{entry.title}</strong>
+                      <button type="button" onClick={(e) => handleDelete(entry.id, e)} style={{ border: "none", background: "transparent", color: "#e04848", fontSize: 12, fontWeight: 600, cursor: "pointer" }}>Delete</button>
+                    </div>
+                    <div style={{ marginTop: 6, fontSize: 16, fontFamily: "Palatino, Georgia, serif" }}>{entry.atticGreek}</div>
+                    {entry.englishTranslation && <div style={{ marginTop: 4, fontSize: 12, color: pal.mut }}>{entry.englishTranslation}</div>}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
